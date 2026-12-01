@@ -24,6 +24,7 @@ class AntigravityBucket:
     remaining_fraction: float
     usage_percent: float
     reset_time: str | None = None
+    window: str | None = None
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,8 @@ class AntigravityUsage:
     claude_gpt_percent: float | None = None
     next_reset: str | None = None
     plan_name: str | None = None
+    account_email: str | None = None
+    account_name: str | None = None
     is_eligible: bool = True
     buckets: tuple[AntigravityBucket, ...] = ()
 
@@ -46,6 +49,53 @@ _cached_scheme: str | None = None
 _ssl_context = ssl.create_default_context()
 _ssl_context.check_hostname = False
 _ssl_context.verify_mode = ssl.CERT_NONE
+
+
+def antigravity_bucket_label(bucket: AntigravityBucket) -> str:
+    """Short window label matching Antigravity's Usage popover ('Weekly limit', '5h limit')."""
+    win = (bucket.window or "").strip().lower()
+    bid = bucket.bucket_id.lower()
+    disp = bucket.display_name.lower()
+    if win == "weekly" or "weekly" in bid or "weekly" in disp:
+        return "Weekly limit"
+    if win == "5h" or "5h" in bid or "five hour" in disp or "5-hour" in disp:
+        return "5h limit"
+    return bucket.display_name or bucket.bucket_id or "Quota"
+
+
+def antigravity_bucket_remaining_percent(bucket: AntigravityBucket) -> int:
+    """Whole percent remaining (matches Antigravity's '78% left' / '100% left')."""
+    return max(0, min(100, int(round(bucket.remaining_fraction * 100.0))))
+
+
+def _infer_bucket_window(raw_window: object, bucket_id: str, display_name: str) -> str | None:
+    text = str(raw_window or "").strip().lower()
+    if text:
+        return text
+    bid = bucket_id.lower()
+    disp = display_name.lower()
+    if "weekly" in bid or "weekly" in disp:
+        return "weekly"
+    if "5h" in bid or "five hour" in disp or "5-hour" in disp:
+        return "5h"
+    return None
+
+
+def _pick_group_summary(group_buckets: list[AntigravityBucket]) -> tuple[float | None, str | None]:
+    """Return (effective_usage_percent, governing_reset_time) for a model group.
+
+    Each group contains multiple windows (e.g. weekly + 5h). The effective usage
+    is the tightest/highest usage across windows so neither weekly consumption
+    nor a 5h throttle is masked by the other window sitting at 0%.
+    """
+    if not group_buckets:
+        return None, None
+    governing = max(
+        group_buckets,
+        key=lambda b: (b.usage_percent, 1 if b.window == "weekly" else 0),
+    )
+    reset = governing.reset_time or next((b.reset_time for b in group_buckets if b.reset_time), None)
+    return governing.usage_percent, reset
 
 
 def parse_antigravity_quota(payload: dict[str, Any]) -> AntigravityUsage:
@@ -60,9 +110,8 @@ def parse_antigravity_quota(payload: dict[str, Any]) -> AntigravityUsage:
         raise AntigravityError("Antigravity quota response has no groups.")
 
     buckets: list[AntigravityBucket] = []
-    gemini_pct: float | None = None
-    claude_pct: float | None = None
-    earliest_reset: str | None = None
+    gemini_buckets: list[AntigravityBucket] = []
+    claude_buckets: list[AntigravityBucket] = []
 
     for grp in groups:
         if not isinstance(grp, dict):
@@ -77,6 +126,7 @@ def parse_antigravity_quota(payload: dict[str, Any]) -> AntigravityUsage:
             rem_frac = max(0.0, min(1.0, rem_frac))
             pct = round((1.0 - rem_frac) * 100.0, 1)
             reset = str(b.get("resetTime") or "") or None
+            window = _infer_bucket_window(b.get("window"), bucket_id, disp_name)
 
             bucket = AntigravityBucket(
                 bucket_id=bucket_id,
@@ -85,21 +135,27 @@ def parse_antigravity_quota(payload: dict[str, Any]) -> AntigravityUsage:
                 remaining_fraction=rem_frac,
                 usage_percent=pct,
                 reset_time=reset,
+                window=window,
             )
             buckets.append(bucket)
 
             if "gemini" in bucket_id.lower() or "gemini" in grp_name.lower():
-                gemini_pct = pct
-                if reset and not earliest_reset:
-                    earliest_reset = reset
-            elif "3p" in bucket_id.lower() or "claude" in grp_name.lower():
-                claude_pct = pct
-
-            if reset and not earliest_reset:
-                earliest_reset = reset
+                gemini_buckets.append(bucket)
+            elif (
+                "3p" in bucket_id.lower()
+                or "claude" in grp_name.lower()
+                or "gpt" in grp_name.lower()
+            ):
+                claude_buckets.append(bucket)
 
     if not buckets:
         raise AntigravityError("No quota buckets found in Antigravity response.")
+
+    gemini_pct, gemini_reset = _pick_group_summary(gemini_buckets)
+    claude_pct, claude_reset = _pick_group_summary(claude_buckets)
+    earliest_reset = gemini_reset or claude_reset or next(
+        (b.reset_time for b in buckets if b.reset_time), None
+    )
 
     # Primary usage: Gemini models if available, otherwise first bucket
     primary_pct = gemini_pct if gemini_pct is not None else buckets[0].usage_percent
@@ -114,15 +170,34 @@ def parse_antigravity_quota(payload: dict[str, Any]) -> AntigravityUsage:
     )
 
 
-def _request_quota_summary(
+def parse_antigravity_user_status(
+    payload: dict[str, Any],
+) -> tuple[str | None, str | None, str | None]:
+    """Extract (account_email, account_name, plan_name) from GetUserStatus JSON."""
+    status = payload.get("userStatus")
+    if not isinstance(status, dict):
+        return None, None, None
+    email = str(status.get("email") or "").strip() or None
+    name = str(status.get("name") or "").strip() or None
+    plan_status = status.get("planStatus")
+    plan_name: str | None = None
+    if isinstance(plan_status, dict):
+        plan_info = plan_status.get("planInfo")
+        if isinstance(plan_info, dict):
+            plan_name = str(plan_info.get("planName") or "").strip() or None
+    return email, name, plan_name
+
+
+def _request_endpoint(
     port: int,
     csrf: str,
+    method: str,
     timeout: float = 3.0,
     scheme: str = "https",
 ) -> dict[str, Any]:
     import urllib.request
 
-    url = f"{scheme}://127.0.0.1:{port}/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary"
+    url = f"{scheme}://127.0.0.1:{port}/exa.language_server_pb.LanguageServerService/{method}"
     req = urllib.request.Request(
         url,
         data=b"{}",
@@ -134,6 +209,28 @@ def _request_quota_summary(
     )
     with urllib.request.urlopen(req, context=_ssl_context, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def _request_quota_summary(
+    port: int,
+    csrf: str,
+    timeout: float = 3.0,
+    scheme: str = "https",
+) -> dict[str, Any]:
+    return _request_endpoint(
+        port, csrf, "RetrieveUserQuotaSummary", timeout=timeout, scheme=scheme
+    )
+
+
+def _request_user_status(
+    port: int,
+    csrf: str,
+    timeout: float = 2.0,
+    scheme: str = "https",
+) -> dict[str, Any]:
+    return _request_endpoint(
+        port, csrf, "GetUserStatus", timeout=timeout, scheme=scheme
+    )
 
 
 def _discover_language_server() -> tuple[int, str, str]:
@@ -195,19 +292,36 @@ def _discover_language_server() -> tuple[int, str, str]:
     raise AntigravityError(f"Could not connect to Antigravity on ports {last_ports}.")
 
 
+def _fetch_from_server(port: int, csrf: str, scheme: str) -> AntigravityUsage:
+    data = _request_quota_summary(port, csrf, timeout=3.0, scheme=scheme)
+    usage = parse_antigravity_quota(data)
+    try:
+        user_data = _request_user_status(port, csrf, timeout=2.0, scheme=scheme)
+        email, name, plan_name = parse_antigravity_user_status(user_data)
+    except Exception:
+        email, name, plan_name = None, None, None
+    if email is None and name is None and plan_name is None:
+        return usage
+    return AntigravityUsage(
+        usage_percent=usage.usage_percent,
+        gemini_percent=usage.gemini_percent,
+        claude_gpt_percent=usage.claude_gpt_percent,
+        next_reset=usage.next_reset,
+        plan_name=plan_name,
+        account_email=email,
+        account_name=name,
+        is_eligible=usage.is_eligible,
+        buckets=usage.buckets,
+    )
+
+
 def fetch_antigravity_usage() -> AntigravityUsage:
     """Fetch current Antigravity quota usage, using cached port/CSRF if valid."""
     global _cached_port, _cached_csrf, _cached_scheme
 
     if _cached_port is not None and _cached_csrf is not None and _cached_scheme is not None:
         try:
-            data = _request_quota_summary(
-                _cached_port,
-                _cached_csrf,
-                timeout=3.0,
-                scheme=_cached_scheme,
-            )
-            return parse_antigravity_quota(data)
+            return _fetch_from_server(_cached_port, _cached_csrf, _cached_scheme)
         except Exception:
             _cached_port = None
             _cached_csrf = None
@@ -218,5 +332,4 @@ def fetch_antigravity_usage() -> AntigravityUsage:
     _cached_csrf = csrf
     _cached_scheme = scheme
 
-    data = _request_quota_summary(port, csrf, timeout=3.0, scheme=scheme)
-    return parse_antigravity_quota(data)
+    return _fetch_from_server(port, csrf, scheme)

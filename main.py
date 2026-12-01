@@ -38,7 +38,13 @@ from cursor_usage import (
     fetch_grok_bot_usage,
     fetch_token_usage,
 )
-from antigravity_usage import AntigravityUsage, fetch_antigravity_usage
+from antigravity_usage import (
+    AntigravityBucket,
+    AntigravityUsage,
+    antigravity_bucket_label,
+    antigravity_bucket_remaining_percent,
+    fetch_antigravity_usage,
+)
 from codex_usage import CodexUsage, fetch_codex_usage
 from opencode_usage import (
     OpenCodeUsage,
@@ -193,12 +199,44 @@ def _load_antigravity_cache() -> tuple[AntigravityUsage, datetime] | None:
             number = float(value)
             return number if math.isfinite(number) and 0 <= number <= 100 else None
 
+        def opt_str(value: object) -> str | None:
+            if value is None:
+                return None
+            if not isinstance(value, str):
+                return None
+            cleaned = value.strip()
+            return cleaned or None
+
         usage_percent = percent(usage["usage_percent"])
         if usage_percent is None:
             return None
         next_reset = usage.get("next_reset")
         if next_reset is not None and not isinstance(next_reset, str):
             return None
+
+        loaded_buckets: list[AntigravityBucket] = []
+        raw_buckets = usage.get("buckets")
+        if isinstance(raw_buckets, list):
+            for item in raw_buckets:
+                if not isinstance(item, dict):
+                    continue
+                rem = float(item.get("remaining_fraction", 1.0))
+                rem = max(0.0, min(1.0, rem)) if math.isfinite(rem) else 1.0
+                pct = percent(item.get("usage_percent"))
+                if pct is None:
+                    pct = round((1.0 - rem) * 100.0, 1)
+                loaded_buckets.append(
+                    AntigravityBucket(
+                        bucket_id=str(item.get("bucket_id") or ""),
+                        display_name=str(item.get("display_name") or ""),
+                        group_name=str(item.get("group_name") or ""),
+                        remaining_fraction=rem,
+                        usage_percent=pct,
+                        reset_time=opt_str(item.get("reset_time")),
+                        window=opt_str(item.get("window")),
+                    )
+                )
+
         if updated_at.tzinfo is not None:
             updated_at = updated_at.astimezone().replace(tzinfo=None)
         return (
@@ -207,8 +245,11 @@ def _load_antigravity_cache() -> tuple[AntigravityUsage, datetime] | None:
                 gemini_percent=percent(usage.get("gemini_percent")),
                 claude_gpt_percent=percent(usage.get("claude_gpt_percent")),
                 next_reset=next_reset,
-                plan_name=None,
+                plan_name=opt_str(usage.get("plan_name")),
+                account_email=opt_str(usage.get("account_email")),
+                account_name=opt_str(usage.get("account_name")),
                 is_eligible=True,
+                buckets=tuple(loaded_buckets),
             ),
             updated_at,
         )
@@ -226,6 +267,21 @@ def _save_antigravity_cache(usage: AntigravityUsage, updated_at: datetime) -> No
             "gemini_percent": usage.gemini_percent,
             "claude_gpt_percent": usage.claude_gpt_percent,
             "next_reset": usage.next_reset,
+            "plan_name": usage.plan_name,
+            "account_email": usage.account_email,
+            "account_name": usage.account_name,
+            "buckets": [
+                {
+                    "bucket_id": b.bucket_id,
+                    "display_name": b.display_name,
+                    "group_name": b.group_name,
+                    "remaining_fraction": b.remaining_fraction,
+                    "usage_percent": b.usage_percent,
+                    "reset_time": b.reset_time,
+                    "window": b.window,
+                }
+                for b in usage.buckets
+            ],
         },
     }
     try:
@@ -372,6 +428,21 @@ class ProgressRow(tk.Frame):
             text = text[: max_len - 1].rstrip() + "…"
         self.title_label.configure(text=text)
 
+    def set_click_handler(self, callback) -> None:
+        """Make the entire row clickable with a hand cursor."""
+        widgets: list[tk.Widget] = [
+            self,
+            self.title_label.master,
+            self.title_label,
+            self.pct_label,
+            self.bar_outer,
+        ]
+        if self.sub_label is not None:
+            widgets.append(self.sub_label)
+        for widget in widgets:
+            widget.configure(cursor="hand2")
+            widget.bind("<Button-1>", callback)
+
     def _clear_segments(self) -> None:
         for item in self._seg_ids:
             self.bar_outer.delete(item)
@@ -421,6 +492,171 @@ class ProgressRow(tk.Frame):
         self.bar_outer.tag_raise(self._mark)
 
 
+class AntigravityDropdown(tk.Frame):
+    """Collapsible detail card matching Antigravity's Usage popover + connected account."""
+
+    _PANEL_BG = "#F2F0EC"
+
+    def __init__(self, master: tk.Misc, **kwargs) -> None:
+        super().__init__(
+            master,
+            bg=self._PANEL_BG,
+            highlightbackground=BORDER,
+            highlightthickness=1,
+            padx=10,
+            pady=8,
+            **kwargs,
+        )
+
+    @staticmethod
+    def _ring_color(remaining_fraction: float) -> str:
+        if remaining_fraction <= 0.15:
+            return CRITICAL
+        if remaining_fraction <= 0.40:
+            return WARN
+        return DOT_OK
+
+    def _draw_ring(self, canvas: tk.Canvas, remaining_fraction: float) -> None:
+        frac = max(0.0, min(1.0, float(remaining_fraction)))
+        canvas.create_oval(2, 2, 13, 13, outline=BORDER, width=2)
+        color = self._ring_color(frac)
+        if frac >= 0.995:
+            canvas.create_oval(2, 2, 13, 13, outline=color, width=2)
+        elif frac > 0.01:
+            canvas.create_arc(
+                2,
+                2,
+                13,
+                13,
+                start=90,
+                extent=-360.0 * frac,
+                style="arc",
+                outline=color,
+                width=2,
+            )
+
+    def render(
+        self,
+        usage: AntigravityUsage | None,
+        error: str | None = None,
+    ) -> None:
+        for child in self.winfo_children():
+            child.destroy()
+
+        if usage is None or not usage.is_eligible:
+            msg = error or "Open Antigravity so its language server is running"
+            if error and "language_server" in error.lower():
+                msg = "Open Antigravity so its language server is running"
+            tk.Label(
+                self,
+                text=msg,
+                bg=self._PANEL_BG,
+                fg=MUTED,
+                font=("Segoe UI", 8),
+                wraplength=WINDOW_WIDTH - 56,
+                justify="left",
+                anchor="w",
+            ).pack(fill="x")
+            return
+
+        # Connected account header
+        acct_row = tk.Frame(self, bg=self._PANEL_BG)
+        acct_row.pack(fill="x")
+        acct_left = usage.account_email or usage.account_name or "Local language server"
+        tk.Label(
+            acct_row,
+            text=acct_left,
+            bg=self._PANEL_BG,
+            fg=TEXT,
+            font=("Segoe UI Semibold", 8),
+            anchor="w",
+        ).pack(side="left", fill="x", expand=True)
+        if usage.plan_name:
+            tk.Label(
+                acct_row,
+                text=usage.plan_name,
+                bg=CARD,
+                fg=MUTED,
+                font=("Segoe UI Semibold", 7),
+                padx=5,
+                pady=1,
+            ).pack(side="right")
+
+        tk.Frame(self, height=1, bg=BORDER).pack(fill="x", pady=(6, 6))
+
+        if not usage.buckets:
+            tk.Label(
+                self,
+                text="Refresh to load per-window limits",
+                bg=self._PANEL_BG,
+                fg=MUTED,
+                font=("Segoe UI", 8),
+                anchor="w",
+            ).pack(fill="x")
+            return
+
+        groups: dict[str, list[AntigravityBucket]] = {}
+        for bucket in usage.buckets:
+            key = bucket.group_name or "Usage"
+            groups.setdefault(key, []).append(bucket)
+
+        for idx, (group_name, group_buckets) in enumerate(groups.items()):
+            tk.Label(
+                self,
+                text=group_name,
+                bg=self._PANEL_BG,
+                fg=TEXT,
+                font=("Segoe UI Semibold", 9),
+                anchor="w",
+            ).pack(fill="x", pady=(6 if idx > 0 else 0, 2))
+
+            for bucket in group_buckets:
+                row = tk.Frame(self, bg=self._PANEL_BG)
+                row.pack(fill="x", pady=(2, 0))
+
+                tk.Label(
+                    row,
+                    text=antigravity_bucket_label(bucket),
+                    bg=self._PANEL_BG,
+                    fg=MUTED,
+                    font=("Segoe UI", 8),
+                    anchor="w",
+                ).pack(side="left")
+
+                ring = tk.Canvas(
+                    row,
+                    width=15,
+                    height=15,
+                    bg=self._PANEL_BG,
+                    highlightthickness=0,
+                    bd=0,
+                )
+                ring.pack(side="right", padx=(6, 0))
+                self._draw_ring(ring, bucket.remaining_fraction)
+
+                left_pct = antigravity_bucket_remaining_percent(bucket)
+                tk.Label(
+                    row,
+                    text=f"{left_pct}% left",
+                    bg=self._PANEL_BG,
+                    fg=MUTED,
+                    font=("Segoe UI", 8),
+                    anchor="e",
+                ).pack(side="right")
+
+                if bucket.reset_time and bucket.remaining_fraction < 0.999:
+                    reset_hint = format_resets_in_label(bucket.reset_time)
+                    if reset_hint:
+                        tk.Label(
+                            self,
+                            text=reset_hint,
+                            bg=self._PANEL_BG,
+                            fg=MUTED,
+                            font=("Segoe UI", 8),
+                            anchor="w",
+                        ).pack(fill="x", pady=(0, 2))
+
+
 class UsageFloater(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
@@ -443,6 +679,7 @@ class UsageFloater(tk.Tk):
         self._last_usage_change_at = 0.0
         self._antigravity_retry_job: str | None = None
         self._antigravity_retrying = False
+        self._antigravity_expanded = False
         self._connection_ok: bool | None = None
         self._last_success_at: datetime | None = None
         self._last_usage: PlanUsage | None = None
@@ -636,8 +873,10 @@ class UsageFloater(tk.Tk):
         self.grok_login_btn.pack(anchor="w")
         # Packed only when show_grok_bot and fetch is eligible.
 
-        self.antigravity_row = ProgressRow(self.expanded, "Antigravity", hero=True)
+        self.antigravity_row = ProgressRow(self.expanded, "Antigravity ▸", hero=True)
         self.antigravity_row.configure(bg=CARD)
+        self.antigravity_row.set_click_handler(self._toggle_antigravity_dropdown)
+        self.antigravity_dropdown = AntigravityDropdown(self.expanded)
         # Packed only when show_antigravity and fetch is eligible.
 
         self.codex_row = ProgressRow(self.expanded, "Codex", hero=True)
@@ -1169,6 +1408,7 @@ class UsageFloater(tk.Tk):
             self.grok_bot_row,
             self.grok_premium_row,
             self.antigravity_row,
+            self.antigravity_dropdown,
             self.codex_row,
             self.opencode_row,
             self.pace_panel,
@@ -1220,6 +1460,8 @@ class UsageFloater(tk.Tk):
                 fill="x",
                 pady=(12 if not first_section else (14 if self.settings.show_header else 0), 0),
             )
+            if self._antigravity_expanded:
+                self.antigravity_dropdown.pack(fill="x", pady=(6, 0))
             first_section = False
 
         if self._codex_should_show():
@@ -1434,13 +1676,40 @@ class UsageFloater(tk.Tk):
             self.grok_premium_row.pack_forget()
             self._show_grok_login_button(False)
 
+    def _last_antigravity_widget(self) -> tk.Widget | None:
+        if (
+            hasattr(self, "antigravity_dropdown")
+            and self.antigravity_dropdown.winfo_ismapped()
+        ):
+            return self.antigravity_dropdown
+        if hasattr(self, "antigravity_row") and self.antigravity_row.winfo_ismapped():
+            return self.antigravity_row
+        return None
+
+    def _toggle_antigravity_dropdown(self, _event: object | None = None) -> None:
+        self._antigravity_expanded = not self._antigravity_expanded
+        self.antigravity_row.set_title(
+            "Antigravity ▾" if self._antigravity_expanded else "Antigravity ▸"
+        )
+        if self._antigravity_expanded:
+            self.antigravity_dropdown.render(self._last_antigravity, self._antigravity_error)
+        self._update_antigravity_visibility()
+        self._resize_to_content()
+
     def _update_antigravity_visibility(self) -> None:
         if not hasattr(self, "antigravity_row"):
             return
         show = self._antigravity_should_show()
         if show:
             if not self.antigravity_row.winfo_ismapped():
-                if self.grok_bot_row.winfo_ismapped():
+                if (
+                    hasattr(self, "grok_premium_row")
+                    and self.grok_premium_row.winfo_ismapped()
+                ):
+                    self.antigravity_row.pack(
+                        fill="x", pady=(12, 0), after=self.grok_premium_row
+                    )
+                elif self.grok_bot_row.winfo_ismapped():
                     self.antigravity_row.pack(fill="x", pady=(12, 0), after=self.grok_bot_row)
                 elif (anchor := self._last_cursor_bar()) is not None:
                     self.antigravity_row.pack(fill="x", pady=(12, 0), after=anchor)
@@ -1448,7 +1717,15 @@ class UsageFloater(tk.Tk):
                     self.antigravity_row.pack(fill="x", pady=(14, 0), after=self.header)
                 else:
                     self.antigravity_row.pack(fill="x", pady=(0, 0))
+            if self._antigravity_expanded:
+                if not self.antigravity_dropdown.winfo_ismapped():
+                    self.antigravity_dropdown.pack(
+                        fill="x", pady=(6, 0), after=self.antigravity_row
+                    )
+            else:
+                self.antigravity_dropdown.pack_forget()
         else:
+            self.antigravity_dropdown.pack_forget()
             self.antigravity_row.pack_forget()
 
     def _update_codex_visibility(self) -> None:
@@ -1457,8 +1734,13 @@ class UsageFloater(tk.Tk):
         show = self._codex_should_show()
         if show:
             if not self.codex_row.winfo_ismapped():
-                if self.antigravity_row.winfo_ismapped():
-                    self.codex_row.pack(fill="x", pady=(12, 0), after=self.antigravity_row)
+                if (anti_w := self._last_antigravity_widget()) is not None:
+                    self.codex_row.pack(fill="x", pady=(12, 0), after=anti_w)
+                elif (
+                    hasattr(self, "grok_premium_row")
+                    and self.grok_premium_row.winfo_ismapped()
+                ):
+                    self.codex_row.pack(fill="x", pady=(12, 0), after=self.grok_premium_row)
                 elif self.grok_bot_row.winfo_ismapped():
                     self.codex_row.pack(fill="x", pady=(12, 0), after=self.grok_bot_row)
                 elif (anchor := self._last_cursor_bar()) is not None:
@@ -1478,8 +1760,13 @@ class UsageFloater(tk.Tk):
             if not self.opencode_row.winfo_ismapped():
                 if self.codex_row.winfo_ismapped():
                     self.opencode_row.pack(fill="x", pady=(12, 0), after=self.codex_row)
-                elif self.antigravity_row.winfo_ismapped():
-                    self.opencode_row.pack(fill="x", pady=(12, 0), after=self.antigravity_row)
+                elif (anti_w := self._last_antigravity_widget()) is not None:
+                    self.opencode_row.pack(fill="x", pady=(12, 0), after=anti_w)
+                elif (
+                    hasattr(self, "grok_premium_row")
+                    and self.grok_premium_row.winfo_ismapped()
+                ):
+                    self.opencode_row.pack(fill="x", pady=(12, 0), after=self.grok_premium_row)
                 elif self.grok_bot_row.winfo_ismapped():
                     self.opencode_row.pack(fill="x", pady=(12, 0), after=self.grok_bot_row)
                 elif (anchor := self._last_cursor_bar()) is not None:
@@ -1501,8 +1788,13 @@ class UsageFloater(tk.Tk):
                     self.pace_panel.pack(fill="x", pady=(12, 0), after=self.opencode_row)
                 elif self.codex_row.winfo_ismapped():
                     self.pace_panel.pack(fill="x", pady=(12, 0), after=self.codex_row)
-                elif self.antigravity_row.winfo_ismapped():
-                    self.pace_panel.pack(fill="x", pady=(12, 0), after=self.antigravity_row)
+                elif (anti_w := self._last_antigravity_widget()) is not None:
+                    self.pace_panel.pack(fill="x", pady=(12, 0), after=anti_w)
+                elif (
+                    hasattr(self, "grok_premium_row")
+                    and self.grok_premium_row.winfo_ismapped()
+                ):
+                    self.pace_panel.pack(fill="x", pady=(12, 0), after=self.grok_premium_row)
                 elif self.grok_bot_row.winfo_ismapped():
                     self.pace_panel.pack(fill="x", pady=(12, 0), after=self.grok_bot_row)
                 elif (anchor := self._last_cursor_bar()) is not None:
@@ -3049,6 +3341,8 @@ class UsageFloater(tk.Tk):
         antigravity: AntigravityUsage | None,
         error: str | None = None,
     ) -> None:
+        if hasattr(self, "antigravity_dropdown"):
+            self.antigravity_dropdown.render(antigravity, error)
         if antigravity is None or not antigravity.is_eligible:
             self.antigravity_row.set_percent(0)
             self.antigravity_row.pct_label.configure(text="—%", fg=MUTED)
@@ -3351,30 +3645,26 @@ def _format_codex_subtext(codex: CodexUsage) -> str:
 
 
 def _format_antigravity_subtext(antigravity: AntigravityUsage) -> str:
-    """Antigravity allowance label with models and resets-in hint."""
+    """Antigravity allowance label with account, models, and resets-in hint."""
+    parts: list[str] = []
+    if antigravity.plan_name:
+        parts.append(antigravity.plan_name)
+    if antigravity.account_email:
+        parts.append(short_email_display(antigravity.account_email))
+    elif antigravity.account_name:
+        parts.append(antigravity.account_name)
     if antigravity.gemini_percent is not None and antigravity.claude_gpt_percent is not None:
-        base = f"Gemini {int(round(antigravity.gemini_percent))}% · Claude/GPT {int(round(antigravity.claude_gpt_percent))}%"
+        parts.append(
+            f"Gemini {int(round(antigravity.gemini_percent))}% · "
+            f"Claude/GPT {int(round(antigravity.claude_gpt_percent))}%"
+        )
     else:
-        base = "Weekly limit"
-    if not antigravity.next_reset:
-        return base
-    end = _parse_billing_end(str(antigravity.next_reset).strip())
-    if end is None:
-        return base
-    if end.tzinfo is None:
-        end = end.replace(tzinfo=timezone.utc)
-    now = datetime.now(timezone.utc)
-    delta = end - now
-    if delta.total_seconds() <= 0:
-        return f"{base} · resets soon"
-    days = delta.days
-    hours = delta.seconds // 3600
-    if days >= 1:
-        return f"{base} · resets in {days}d"
-    if hours >= 1:
-        return f"{base} · resets in {hours}h"
-    minutes = max(1, delta.seconds // 60)
-    return f"{base} · resets in {minutes}m"
+        parts.append("Weekly limit")
+    if antigravity.next_reset:
+        reset_hint = format_resets_in_label(antigravity.next_reset)
+        if reset_hint:
+            parts.append(reset_hint)
+    return " · ".join(parts)
 
 
 def _format_grok_bot_subtext(grok: GrokBotUsage) -> str:
