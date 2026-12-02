@@ -123,7 +123,7 @@ def test_parse_antigravity_quota_weekly_not_overwritten_by_5h():
     assert antigravity_bucket_remaining_percent(usage.buckets[1]) == 100
 
 
-def test_parse_antigravity_quota_5h_throttle_surfaces_when_higher():
+def test_parse_antigravity_quota_prefers_weekly_even_when_5h_is_higher():
     payload = {
         "response": {
             "groups": [
@@ -150,9 +150,10 @@ def test_parse_antigravity_quota_5h_throttle_surfaces_when_higher():
         }
     }
     usage = parse_antigravity_quota(payload)
-    assert usage.usage_percent == 90.0
-    assert usage.gemini_percent == 90.0
-    assert usage.next_reset == "2026-11-28T08:39:12Z"
+    assert usage.usage_percent == 20.0
+    assert usage.gemini_percent == 20.0
+    assert usage.next_reset == "2026-12-04T10:28:45Z"
+    assert len(usage.buckets) == 2
 
 
 def test_parse_antigravity_user_status():

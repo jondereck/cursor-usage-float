@@ -83,17 +83,18 @@ def _infer_bucket_window(raw_window: object, bucket_id: str, display_name: str) 
 
 
 def _pick_group_summary(group_buckets: list[AntigravityBucket]) -> tuple[float | None, str | None]:
-    """Return (effective_usage_percent, governing_reset_time) for a model group.
+    """Return (weekly_usage_percent, weekly_reset_time) for a model group.
 
-    Each group contains multiple windows (e.g. weekly + 5h). The effective usage
-    is the tightest/highest usage across windows so neither weekly consumption
-    nor a 5h throttle is masked by the other window sitting at 0%.
+    Prefers the weekly bucket when present so the floating pill and main row
+    consistently track weekly consumption rather than short 5h bursts; falls
+    back to the highest-usage bucket if no weekly bucket is present.
     """
     if not group_buckets:
         return None, None
-    governing = max(
+    weekly = next((b for b in group_buckets if b.window == "weekly"), None)
+    governing = weekly if weekly is not None else max(
         group_buckets,
-        key=lambda b: (b.usage_percent, 1 if b.window == "weekly" else 0),
+        key=lambda b: b.usage_percent,
     )
     reset = governing.reset_time or next((b.reset_time for b in group_buckets if b.reset_time), None)
     return governing.usage_percent, reset
