@@ -73,6 +73,11 @@ class AppSettings:
     grok_app_token_file: str = ""
     # Tray balloon when the Grok login expires (click opens grok login).
     notify_grok_relogin: bool = True
+    # JonOS: auto save_progress when remaining quota ≤ threshold (via tools/hooks/jonos_usage_autosave.py).
+    jonos_vault_path: str = ""
+    jonos_usage_save_enabled: bool = True
+    jonos_usage_remaining_threshold: float = 5.0
+    jonos_active_repo: str = ""
 
 
 def default_settings_path() -> Path:
@@ -100,6 +105,18 @@ def _normalize(data: dict[str, Any]) -> AppSettings:
         raw = data[f.name]
         if f.name == "last_seen_version":
             values[f.name] = str(raw).strip() if raw is not None else ""
+            continue
+        if f.name == "jonos_usage_remaining_threshold":
+            try:
+                values[f.name] = float(raw)
+            except (TypeError, ValueError):
+                values[f.name] = defaults.jonos_usage_remaining_threshold
+            continue
+        if f.name in ("jonos_vault_path", "jonos_active_repo"):
+            values[f.name] = str(raw).strip() if raw is not None else ""
+            continue
+        if f.name == "jonos_usage_save_enabled":
+            values[f.name] = bool(raw) if isinstance(raw, bool) else defaults.jonos_usage_save_enabled
             continue
         expected = type(getattr(defaults, f.name))
         if not isinstance(raw, expected):

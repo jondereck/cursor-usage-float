@@ -3237,6 +3237,54 @@ class UsageFloater(tk.Tk):
             self._update_stale_badge()
             self._update_section_visibility()
         self._resize_to_content()
+        self._maybe_jonos_usage_autosave(usage, grok, grok_app, antigravity, codex, opencode)
+
+    def _maybe_jonos_usage_autosave(
+        self,
+        usage: PlanUsage,
+        grok: GrokBotUsage | None,
+        grok_app: GrokAppUsage | None,
+        antigravity: AntigravityUsage | None,
+        codex: CodexUsage | None,
+        opencode: OpenCodeUsage | None,
+    ) -> None:
+        try:
+            from jonos_usage_save import collect_usage_triggers, maybe_autosave_all
+        except ImportError:
+            return
+        buckets: list[tuple[str, float]] = []
+        reset = None
+        if antigravity is not None and antigravity.is_eligible:
+            reset = antigravity.next_reset
+            for b in antigravity.buckets:
+                buckets.append((b.bucket_id, b.usage_percent))
+        grok_app_pct = (
+            grok_app.usage_percent
+            if grok_app is not None and grok_app.is_eligible
+            else None
+        )
+        grok_bot_pct = (
+            grok.usage_percent if grok is not None and grok.is_eligible else None
+        )
+        anti_pct = (
+            antigravity.usage_percent
+            if antigravity is not None and antigravity.is_eligible
+            else None
+        )
+        codex_pct = codex.usage_percent if codex is not None and codex.is_eligible else None
+        oc_pct = opencode.usage_percent if opencode is not None and opencode.is_eligible else None
+        triggers = collect_usage_triggers(
+            cursor_auto=usage.auto_percent if usage else None,
+            cursor_api=usage.api_percent if usage else None,
+            grok_bot=grok_bot_pct,
+            grok_app=grok_app_pct,
+            antigravity_usage_percent=anti_pct,
+            antigravity_buckets=buckets,
+            codex=codex_pct,
+            opencode=oc_pct,
+            antigravity_reset=reset,
+        )
+        maybe_autosave_all(self.settings, triggers)
 
     def _apply_grok_bot(self, grok: GrokBotUsage | None) -> None:
         if grok is None or not grok.is_eligible:
