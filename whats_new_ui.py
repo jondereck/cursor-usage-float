@@ -6,7 +6,7 @@ import tkinter as tk
 from collections.abc import Callable
 from tkinter import scrolledtext
 
-from app_version import load_changelog_text, load_release_info
+from app_version import load_release_info, load_whats_new_text
 from paths import resource_path
 from settings import AppSettings, save_settings
 from theme import BG, BORDER, CARD, MUTED, TEXT
@@ -77,7 +77,7 @@ class WhatsNewWindow(tk.Toplevel):
             height=16,
         )
         text.pack(fill="both", expand=True, padx=1, pady=1)
-        text.insert("1.0", load_changelog_text())
+        text.insert("1.0", load_whats_new_text())
         text.configure(state="disabled")
 
         btn_row = tk.Frame(outer, bg=BG)

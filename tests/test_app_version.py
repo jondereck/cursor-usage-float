@@ -9,14 +9,15 @@ from app_version import (
     format_version_footer,
     load_changelog_text,
     load_release_info,
+    load_whats_new_text,
     whats_new_unread,
 )
 
 
 def test_load_release_info_from_version_json() -> None:
     release = load_release_info()
-    assert release.version == "1.2.7"
-    assert release.date == "2026-11-18"
+    assert release.version == "1.2.8"
+    assert release.date == "2026-12-02"
     assert release.title
 
 
@@ -47,6 +48,24 @@ def test_load_changelog_text(tmp_path: Path, monkeypatch) -> None:
     path.write_text("# Test\n\nHello", encoding="utf-8")
     monkeypatch.setattr("app_version.changelog_path", lambda: path)
     assert "Hello" in load_changelog_text()
+
+
+def test_load_whats_new_text_current_section_only(tmp_path: Path, monkeypatch) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(
+        "# Changelog\n\n## 1.2.8 — 2026-12-02\n\n### Added\n- Feature A\n\n## 1.2.7\n\n- Old\n",
+        encoding="utf-8",
+    )
+    version = tmp_path / "version.json"
+    version.write_text(
+        '{"version":"1.2.8","date":"2026-12-02","title":"Test"}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("app_version.changelog_path", lambda: changelog)
+    monkeypatch.setattr("app_version.version_json_path", lambda: version)
+    body = load_whats_new_text()
+    assert "Feature A" in body
+    assert "1.2.7" not in body
 
 
 def test_format_version_footer() -> None:

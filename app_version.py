@@ -50,6 +50,22 @@ def load_changelog_text() -> str:
         return f"# Changelog\n\n## {release.version}\n\n{release.title}\n"
 
 
+def load_whats_new_text() -> str:
+    """Body text for What's New: current release section only."""
+    release = load_release_info()
+    full = load_changelog_text()
+    heading = f"## {release.version}"
+    start = full.find(heading)
+    if start < 0:
+        if release.title:
+            return f"{release.title}\n"
+        return "See CHANGELOG.md for details.\n"
+    rest = full[start + len(heading) :]
+    next_heading = rest.find("\n## ")
+    section = rest if next_heading < 0 else rest[:next_heading]
+    return section.strip() + "\n"
+
+
 def whats_new_unread(last_seen_version: str, release: ReleaseInfo | None = None) -> bool:
     """True when the user has not acknowledged the current release."""
     release = release or load_release_info()

@@ -1,5 +1,5 @@
 {
-  "version": "1.2.7",
-  "date": "2026-11-18",
-  "title": "Pill hides duplicate Cursor icon for same-account Grok"
+  "version": "1.2.8",
+  "date": "2026-12-02",
+  "title": "JonOS auto-save when any agent has ≤5% quota left"
 }

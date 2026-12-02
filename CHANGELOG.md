@@ -2,6 +2,19 @@
 
 Bump `version.json` when you add a section (newest first).
 
+## 1.2.8 — 2026-12-02
+
+### Added
+- **JonOS auto-save at low quota** — when any tracked pool has **≤5% left**, Float runs
+  JonOS `save_progress` once per slot per billing cycle (heuristic git snapshot, no extra
+  AI turn). Covers Cursor Auto/API, Grok, Codex, OpenCode, and **Antigravity** (including
+  each **5h bucket**).
+- Settings keys (in `settings.json`): `jonos_vault_path`, `jonos_usage_save_enabled`,
+  `jonos_usage_remaining_threshold` (default **5**), `jonos_active_repo`.
+
+### Changed
+- **What's New** shows only the **current release** section, not the full changelog history.
+
 ## 1.2.7 — 2026-11-18
 
 ### Changed
