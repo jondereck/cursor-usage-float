@@ -7,6 +7,7 @@ import re
 import ssl
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import psutil
@@ -233,19 +234,88 @@ def _request_user_status(
     )
 
 
-def _discover_language_server() -> tuple[int, str, str]:
+def _daemon_dir() -> Path:
+    return Path.home() / ".gemini" / "antigravity" / "daemon"
+
+
+def _load_daemon_hub_entries(
+    running_pids: set[int],
+    daemon_dir: Path | None = None,
+) -> list[tuple[int, str, list[tuple[int, str]]]]:
+    """Read Antigravity 2.36.0+ daemon hub_*.json files for running language_server PIDs.
+
+    Returns a list of (pid, csrf_token, preferred_endpoints) sorted newest-first.
+    """
+    base = daemon_dir if daemon_dir is not None else _daemon_dir()
+    if not base.is_dir():
+        return []
+
+    files: list[tuple[float, Path]] = []
+    try:
+        for entry in base.glob("hub_*.json"):
+            try:
+                files.append((entry.stat().st_mtime, entry))
+            except OSError:
+                continue
+    except OSError:
+        return []
+
+    files.sort(key=lambda item: item[0], reverse=True)
+    results: list[tuple[int, str, list[tuple[int, str]]]] = []
+    for _, path in files:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        try:
+            pid = int(data.get("pid") or 0)
+        except (TypeError, ValueError):
+            continue
+        csrf = str(data.get("csrfToken") or "").strip()
+        if pid <= 0 or not csrf or pid not in running_pids:
+            continue
+        preferred: list[tuple[int, str]] = []
+        for key, scheme in (("httpsPort", "https"), ("httpPort", "http")):
+            try:
+                port = int(data.get(key) or 0)
+            except (TypeError, ValueError):
+                port = 0
+            if 1 <= port <= 65535:
+                preferred.append((port, scheme))
+        results.append((pid, csrf, preferred))
+    return results
+
+
+def _discover_language_server(
+    daemon_dir: Path | None = None,
+) -> tuple[int, str, str]:
     """Find the language server's PID, CSRF token, and working local quota endpoint."""
-    servers: list[tuple[int, str]] = []
+    running_pids: set[int] = set()
+    cmdline_servers: dict[int, str] = {}
     for proc in psutil.process_iter(["pid", "name", "cmdline"]):
         try:
             if (proc.info.get("name") or "").lower() != "language_server.exe":
                 continue
+            pid = int(proc.info["pid"])
+            running_pids.add(pid)
             cmdline = " ".join(proc.info.get("cmdline") or [])
             match = re.search(r"--csrf_token(?:=|\s+)([a-f0-9\-]+)", cmdline)
             if match:
-                servers.append((int(proc.info["pid"]), match.group(1)))
+                cmdline_servers[pid] = match.group(1)
         except (psutil.AccessDenied, psutil.NoSuchProcess, TypeError, ValueError):
             continue
+
+    # Prefer Antigravity 2.36.0+ daemon hub_*.json metadata, then fall back to CLI --csrf_token.
+    servers: list[tuple[int, str, list[tuple[int, str]]]] = []
+    seen_pids: set[int] = set()
+    for pid, csrf, preferred in _load_daemon_hub_entries(running_pids, daemon_dir=daemon_dir):
+        servers.append((pid, csrf, preferred))
+        seen_pids.add(pid)
+    for pid, csrf in cmdline_servers.items():
+        if pid not in seen_pids:
+            servers.append((pid, csrf, []))
 
     if not servers:
         raise AntigravityError("Antigravity language_server.exe is not running or its CSRF token is unavailable.")
@@ -254,7 +324,16 @@ def _discover_language_server() -> tuple[int, str, str]:
     last_ports: list[int] = []
     while time.monotonic() < deadline:
         ports: list[int] = []
-        for pid, csrf in servers:
+        for pid, csrf, preferred in servers:
+            for port, scheme in preferred:
+                if port not in ports:
+                    ports.append(port)
+                try:
+                    _request_quota_summary(port, csrf, timeout=1.0, scheme=scheme)
+                    return port, csrf, scheme
+                except Exception:
+                    continue
+
             try:
                 connections = psutil.Process(pid).net_connections(kind="tcp")
             except (psutil.AccessDenied, psutil.NoSuchProcess):
@@ -287,7 +366,7 @@ def _discover_language_server() -> tuple[int, str, str]:
 
     if not last_ports:
         raise AntigravityError(
-            f"No listening ports found for language_server PID {pid} after waiting."
+            f"No listening ports found for language_server PID {servers[-1][0]} after waiting."
         )
     raise AntigravityError(f"Could not connect to Antigravity on ports {last_ports}.")
 

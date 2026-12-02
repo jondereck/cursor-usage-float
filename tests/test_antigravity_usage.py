@@ -234,3 +234,64 @@ def test_antigravity_cache_round_trip(tmp_path: Path, monkeypatch: pytest.Monkey
     assert len(loaded_usage.buckets) == 1
     assert loaded_usage.buckets[0].window == "weekly"
     assert loaded_usage.buckets[0].remaining_fraction == pytest.approx(0.7779605)
+
+
+def test_discover_language_server_from_daemon_hub_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import antigravity_usage
+
+    stale = tmp_path / "hub_11111.json"
+    stale.write_text(
+        json.dumps(
+            {
+                "pid": 99999,
+                "httpsPort": 11111,
+                "httpPort": 11112,
+                "lsVersion": "2.36.0",
+                "csrfToken": "stale-token",
+            }
+        ),
+        encoding="utf-8",
+    )
+    active = tmp_path / "hub_51763.json"
+    active.write_text(
+        json.dumps(
+            {
+                "pid": 29044,
+                "httpsPort": 51762,
+                "httpPort": 51763,
+                "lsVersion": "2.36.0",
+                "csrfToken": "live-daemon-token",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    class _FakeProc:
+        def __init__(self, pid: int, name: str, cmdline: list[str]):
+            self.info = {"pid": pid, "name": name, "cmdline": cmdline}
+
+    monkeypatch.setattr(
+        antigravity_usage.psutil,
+        "process_iter",
+        lambda _attrs: [
+            _FakeProc(
+                29044,
+                "language_server.exe",
+                ["language_server.exe", "--standalone", "--override_ide_version", "2.36.0"],
+            )
+        ],
+    )
+
+    calls: list[tuple[int, str, str]] = []
+
+    def _fake_quota(port: int, csrf: str, timeout: float = 3.0, scheme: str = "https"):
+        calls.append((port, csrf, scheme))
+        return {"response": {"groups": []}}
+
+    monkeypatch.setattr(antigravity_usage, "_request_quota_summary", _fake_quota)
+
+    port, csrf, scheme = antigravity_usage._discover_language_server(daemon_dir=tmp_path)
+    assert (port, csrf, scheme) == (51762, "live-daemon-token", "https")
+    assert calls == [(51762, "live-daemon-token", "https")]
