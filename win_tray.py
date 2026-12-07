@@ -109,7 +109,7 @@ class TrayIcon:
         self,
         master: object,
         *,
-        tip: str = "Cursor Usage",
+        tip: str = "AI Usage",
         icon_path: Path | None = None,
         on_show: Callable[[], None] | None = None,
         on_settings: Callable[[], None] | None = None,
@@ -354,7 +354,7 @@ class TrayIcon:
         nid.uFlags = tray_notify_flags()
         nid.uCallbackMessage = WM_TRAYICON
         nid.hIcon = self._hicon
-        tip = (self._tip or "Cursor Usage")[:127]
+        tip = (self._tip or "AI Usage")[:127]
         nid.szTip = tip
         if balloon is not None:
             title, message = clamp_balloon_text(*balloon)
@@ -472,7 +472,7 @@ class TrayIcon:
         self._menu_host = host
 
         menu = tk.Menu(host, tearoff=0)
-        menu.add_command(label="Cursor Usage", command=self._handle_show)
+        menu.add_command(label="AI Usage", command=self._handle_show)
         menu.add_command(label="Settings", command=self._handle_settings)
         self._whats_new_index = 2
         menu.add_command(label="What's New", command=self._handle_whats_new)

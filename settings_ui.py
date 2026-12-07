@@ -48,8 +48,8 @@ DENSITY_LABELS = {
 }
 
 METRIC_LABELS = {
-    "total": "Cursor Models",
-    "auto": "Cursor Models",
+    "total": "Grok Build",
+    "auto": "Grok Build",
     "api": "Other Models",
     "worst": "Worst",
     "pace": "Today's pace",
@@ -144,7 +144,7 @@ class SettingsWindow(tk.Toplevel):
         on_whats_new_seen: Callable[[AppSettings], None] | None = None,
     ) -> None:
         super().__init__(parent)
-        self.title("Cursor Usage")
+        self.title("AI Usage")
         self.configure(bg=BG)
         self.resizable(False, False)
         self.settings = settings
@@ -164,7 +164,7 @@ class SettingsWindow(tk.Toplevel):
 
         title = tk.Label(
             outer,
-            text="Cursor Usage",
+            text="AI Usage",
             bg=BG,
             fg=TEXT,
             font=("Segoe UI Semibold", 15),
@@ -239,7 +239,10 @@ class SettingsWindow(tk.Toplevel):
         self.bind("<Destroy>", lambda _e: _unbind_wheel(), add="+")
 
         self._density_var = tk.StringVar(value=settings.density)
-        self._metric_var = tk.StringVar(value=settings.minimized_metric)
+        initial_metric = (
+            "total" if settings.minimized_metric == "pace" else settings.minimized_metric
+        )
+        self._metric_var = tk.StringVar(value=initial_metric)
         self._bool_vars: dict[str, tk.BooleanVar] = {}
 
         appearance = self._section(body, "Appearance")
@@ -254,15 +257,14 @@ class SettingsWindow(tk.Toplevel):
             appearance,
             "Pill metric",
             self._metric_var,
-            [(k, METRIC_LABELS[k]) for k in METRIC_OPTIONS],
+            [(k, METRIC_LABELS[k]) for k in METRIC_OPTIONS if k != "pace"],
             self._on_metric,
         )
         for attr, label in (
             ("show_header", "Show header"),
-            ("show_total", "Cursor Models"),
+            ("show_total", "Grok Build"),
             ("show_token_usage", "Tokens used"),
             ("show_other_models", "Other Models (API pool)"),
-            ("show_pace", "Today's pace"),
             ("show_grok_bot", "Grok Bot (Cursor)"),
             ("show_grok_premium", "Grok (grok.com)"),
             ("show_antigravity", "Antigravity"),
@@ -293,7 +295,7 @@ class SettingsWindow(tk.Toplevel):
         ):
             self._add_switch(startup, label, attr)
 
-        accounts = self._section(body, "Cursor accounts")
+        accounts = self._section(body, "Grok Build / Cursor accounts")
         self._add_switch(accounts, "Second account bar", "show_dual_cursor")
         self._add_switch(accounts, "Label bars from email", "auto_label_from_email")
         self._add_switch(
@@ -950,7 +952,9 @@ class SettingsWindow(tk.Toplevel):
         self._updating = True
         try:
             self._density_var.set(settings.density)
-            self._metric_var.set(settings.minimized_metric)
+            self._metric_var.set(
+                "total" if settings.minimized_metric == "pace" else settings.minimized_metric
+            )
             for attr, var in self._bool_vars.items():
                 var.set(bool(getattr(settings, attr)))
             if hasattr(self, "_budget_var"):

@@ -46,7 +46,7 @@ class AppSettings:
     show_total: bool = True
     show_token_usage: bool = True
     show_other_models: bool = False
-    show_pace: bool = True
+    show_pace: bool = False
     show_grok_bot: bool = True
     show_antigravity: bool = True
     show_codex: bool = True
@@ -54,7 +54,7 @@ class AppSettings:
     # OpenCode publishes no plan quota, so usage is a % of this daily token
     # allowance (input + output + reasoning + cache tokens).
     opencode_token_budget: int = DEFAULT_DAILY_TOKEN_BUDGET
-    minimized_metric: str = "pace"  # total | auto | api | worst | pace | grok
+    minimized_metric: str = "total"  # total | auto | api | worst | pace | grok
     start_minimized: bool = False  # open hidden (pill) on launch
     start_with_windows: bool = False
     # Shared folder for pace-history.json + settings.json (e.g. Google Drive).
@@ -340,9 +340,9 @@ def effective_click_through(click_through: bool, settings_open: bool) -> bool:
 
 def cursor_primary_bar_label(settings: AppSettings) -> str:
     label = (settings.cursor_primary_label or "").strip()
-    return label or "Cursor Models"
+    return label or "Grok Build"
 
 
 def cursor_secondary_bar_label(settings: AppSettings) -> str:
     label = (settings.cursor_secondary_label or "").strip()
-    return label or "Cursor Models (2)"
+    return label or "Grok Build (2)"

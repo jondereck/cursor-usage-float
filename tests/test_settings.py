@@ -120,7 +120,15 @@ def test_invalid_enum_falls_back(tmp_path: Path) -> None:
     )
     loaded = load_settings(path)
     assert loaded.density == "full"
-    assert loaded.minimized_metric == "pace"
+    assert loaded.minimized_metric == "total"
+
+
+def test_cursor_bar_label_defaults() -> None:
+    from settings import cursor_primary_bar_label, cursor_secondary_bar_label
+
+    s = AppSettings()
+    assert cursor_primary_bar_label(s) == "Grok Build"
+    assert cursor_secondary_bar_label(s) == "Grok Build (2)"
 
 
 def test_resolve_minimized_percent_modes() -> None:

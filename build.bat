@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0"
 
 REM Build a single portable Windows .exe with PyInstaller.
-REM Output: dist\CursorUsageFloat.exe
+REM Output: dist\AIUsageFloat.exe
 
 where python >nul 2>&1
 if errorlevel 1 (
@@ -38,7 +38,7 @@ echo Building portable exe...
   --clean ^
   --onefile ^
   --windowed ^
-  --name CursorUsageFloat ^
+  --name AIUsageFloat ^
   --icon "assets\app.ico" ^
   --add-data "assets\app.ico;assets" ^
   --add-data "assets\cursor-mark.png;assets" ^
@@ -57,6 +57,6 @@ if errorlevel 1 (
 )
 
 echo.
-echo Done. Portable exe: dist\CursorUsageFloat.exe
+echo Done. Portable exe: dist\AIUsageFloat.exe
 echo Copy that single file anywhere (work PC / home PC) and double-click to run.
 pause

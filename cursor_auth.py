@@ -216,8 +216,7 @@ def get_access_token(db_path: Path | None = None) -> str:
     return resolve_access_token(str(row[0]))
 
 
-def jwt_email_claim(token: str) -> str | None:
-    """Read an email-like claim from a JWT payload. Does not verify the signature."""
+def _decode_jwt_payload(token: str) -> dict[str, object] | None:
     parts = (token or "").strip().split(".")
     if len(parts) < 2:
         return None
@@ -228,11 +227,29 @@ def jwt_email_claim(token: str) -> str | None:
         data = json.loads(raw.decode("utf-8"))
     except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
         return None
-    if not isinstance(data, dict):
+    return data if isinstance(data, dict) else None
+
+
+def jwt_email_claim(token: str) -> str | None:
+    """Read an email-like claim from a JWT payload. Does not verify the signature."""
+    data = _decode_jwt_payload(token)
+    if data is None:
         return None
     for key in ("email", "preferred_username", "upn"):
         value = data.get(key)
         if isinstance(value, str) and "@" in value:
+            return value.strip()
+    return None
+
+
+def jwt_subject_claim(token: str) -> str | None:
+    """Read a subject/user_id claim from a JWT payload. Does not verify the signature."""
+    data = _decode_jwt_payload(token)
+    if data is None:
+        return None
+    for key in ("sub", "user_id"):
+        value = data.get(key)
+        if isinstance(value, str) and value.strip():
             return value.strip()
     return None
 

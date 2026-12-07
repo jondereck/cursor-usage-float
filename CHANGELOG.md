@@ -1,6 +1,13 @@
-# Cursor Usage Float — changelog
+# AI Usage — changelog
 
 Bump `version.json` when you add a section (newest first).
+
+## 1.3.0 — 2026-12-06
+
+### Changed
+- **Renamed app to AI Usage** (`AIUsageFloat.exe`) across the window header, tray menu, Settings, and What's New. Existing `%APPDATA%\cursor-usage-float` settings and startup keys stay intact.
+- **Unified Grok Build bar** — renamed `Cursor Models` to **Grok Build**, merged the duplicate same-account `Grok` row in the expanded card, and auto-hid the 2nd account bar when its saved token belongs to the active account.
+- **Dropped Today's pace bar** for a cleaner, more compact card.
 
 ## 1.2.8 — 2026-12-02
 

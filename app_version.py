@@ -16,7 +16,7 @@ class ReleaseInfo:
     title: str
 
 
-_FALLBACK = ReleaseInfo(version="0.0.0", date="", title="Cursor Usage Float")
+_FALLBACK = ReleaseInfo(version="0.0.0", date="", title="AI Usage")
 
 
 def version_json_path() -> Path:

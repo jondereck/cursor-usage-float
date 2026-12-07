@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 
-APP_USER_MODEL_ID = "CursorUsageFloat.App"
+APP_USER_MODEL_ID = "AIUsageFloat.App"
 
 
 def set_app_user_model_id(app_id: str = APP_USER_MODEL_ID) -> None:

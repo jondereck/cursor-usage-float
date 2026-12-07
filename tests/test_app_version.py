@@ -16,8 +16,8 @@ from app_version import (
 
 def test_load_release_info_from_version_json() -> None:
     release = load_release_info()
-    assert release.version == "1.2.8"
-    assert release.date == "2026-12-02"
+    assert release.version == "1.3.0"
+    assert release.date == "2026-12-06"
     assert release.title
 
 

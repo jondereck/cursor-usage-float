@@ -24,7 +24,7 @@ class WhatsNewWindow(tk.Toplevel):
     ) -> None:
         super().__init__(parent)
         release = load_release_info()
-        self.title(f"What's New — v{release.version}")
+        self.title(f"AI Usage — What's New (v{release.version})")
         self.configure(bg=BG)
         self.resizable(True, True)
         self.minsize(360, 320)

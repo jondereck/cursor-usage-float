@@ -13,7 +13,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tkinter import font as tkfont
 
-from account_slots import cursor_slot_label, same_account_email, short_email_display
+from account_slots import (
+    cursor_slot_label,
+    same_account_email,
+    same_cursor_account,
+    short_email_display,
+)
 from cursor_auth import AuthError, get_access_token, read_access_token_from_file, token_fingerprint
 from cursor_identity import get_cursor_account_info
 from grok_app_usage import (
@@ -660,7 +665,7 @@ class AntigravityDropdown(tk.Frame):
 class UsageFloater(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title("Cursor Usage")
+        self.title("AI Usage")
         self.configure(bg=BG)
         self.overrideredirect(True)
         self.resizable(False, False)
@@ -687,6 +692,7 @@ class UsageFloater(tk.Tk):
         self._token_usage_at = 0.0
         self._last_usage_secondary: PlanUsage | None = None
         self._secondary_cursor_error: str | None = None
+        self._secondary_same_as_primary: bool = False
         self._last_grok_bot: GrokBotUsage | None = None
         self._last_grok_app: GrokAppUsage | None = None
         self._grok_app_error: str | None = None
@@ -744,7 +750,7 @@ class UsageFloater(tk.Tk):
         self._apply_antigravity(self._last_antigravity, self._antigravity_error)
         self._tray = TrayIcon(
             self,
-            tip="Cursor Usage",
+            tip="AI Usage",
             icon_path=APP_ICON,
             on_show=self._on_tray_show,
             on_settings=self._open_settings,
@@ -818,7 +824,7 @@ class UsageFloater(tk.Tk):
 
         title = tk.Label(
             self.header,
-            text="Cursor Usage",
+            text="AI Usage",
             bg=CARD,
             fg=TEXT,
             font=("Segoe UI Semibold", 11),
@@ -838,13 +844,13 @@ class UsageFloater(tk.Tk):
         self._header_btn("−", self._toggle_minimized).pack(side="right", padx=(0, 2))
 
         self.total_row = ProgressRow(
-            self.expanded, "Cursor Models", hero=True, precise=True
+            self.expanded, "Grok Build", hero=True, precise=True
         )
         self.total_row.configure(bg=CARD)
         self.total_row.pack(fill="x", pady=(14, 0))
 
         self.total_row_secondary = ProgressRow(
-            self.expanded, "Cursor Models (2)", hero=True, precise=True
+            self.expanded, "Grok Build (2)", hero=True, precise=True
         )
         self.total_row_secondary.configure(bg=CARD)
 
@@ -957,7 +963,7 @@ class UsageFloater(tk.Tk):
         self.detail.pack(fill="x", pady=(14, 0))
 
         self.auto_row = ProgressRow(
-            self.detail, "Cursor Models", compact=True, precise=True
+            self.detail, "Grok Build", compact=True, precise=True
         )
         self.auto_row.configure(bg=CARD)
 
@@ -1478,7 +1484,7 @@ class UsageFloater(tk.Tk):
             )
             first_section = False
 
-        if self.settings.show_pace:
+        if self._pace_should_show():
             self.pace_panel.pack(
                 fill="x",
                 pady=(12 if not first_section else (14 if self.settings.show_header else 0), 0),
@@ -1506,6 +1512,8 @@ class UsageFloater(tk.Tk):
 
     def _dual_cursor_should_show(self) -> bool:
         if not self.settings.show_dual_cursor:
+            return False
+        if self._secondary_same_as_primary:
             return False
         if not self._dual_cursor_configured():
             return False
@@ -1542,6 +1550,8 @@ class UsageFloater(tk.Tk):
         self,
         usage: PlanUsage | None,
         error: str | None,
+        *,
+        secondary_label: str | None = None,
     ) -> None:
         if not hasattr(self, "total_row_secondary"):
             return
@@ -1554,7 +1564,9 @@ class UsageFloater(tk.Tk):
         if not self._dual_cursor_should_show():
             self.total_row_secondary.pack_forget()
             return
-        self.total_row_secondary.set_title(cursor_secondary_bar_label(self.settings))
+        self.total_row_secondary.set_title(
+            secondary_label or cursor_secondary_bar_label(self.settings)
+        )
         self.total_row_secondary.set_percent(usage.auto_percent)
         self.total_row_secondary.set_subtext(
             "Saved login · re-export token file when you switch accounts"
@@ -1568,8 +1580,27 @@ class UsageFloater(tk.Tk):
             and not self._show_pill_mode()
         )
 
+    def _grok_merged_with_primary(self) -> bool:
+        """Hide expanded Grok row when Grok Build (primary) shows the same account."""
+        if not self.settings.show_total or self._last_usage is None:
+            return False
+        if self._last_grok_app is None or not self._last_grok_app.is_eligible:
+            return False
+        if self._grok_app_error:
+            return False
+        cursor_email = getattr(self._cursor_account, "email", None)
+        grok_email = getattr(self._last_grok_app, "email", None)
+        return same_account_email(cursor_email, grok_email)
+
     def _grok_premium_should_show(self) -> bool:
-        return bool(self.settings.show_grok_premium) and not self._show_pill_mode()
+        return (
+            bool(self.settings.show_grok_premium)
+            and not self._show_pill_mode()
+            and not self._grok_merged_with_primary()
+        )
+
+    def _pace_should_show(self) -> bool:
+        return False
 
     def _antigravity_should_show(self) -> bool:
         return (
@@ -1781,7 +1812,7 @@ class UsageFloater(tk.Tk):
     def _update_pace_visibility(self) -> None:
         if not hasattr(self, "pace_panel"):
             return
-        show = bool(self.settings.show_pace) and not self._show_pill_mode()
+        show = self._pace_should_show()
         if show:
             if not self.pace_panel.winfo_ismapped():
                 if self.opencode_row.winfo_ismapped():
@@ -2428,6 +2459,8 @@ class UsageFloater(tk.Tk):
         hide_cursor = self._pill_hide_cursor_for_grok_com()
         show_cursor = not hide_cursor
         metric = effective_pill_metric(self.settings)
+        if metric == "pace":
+            metric = "total"
 
         # Cursor icon+% when online (Grok / Antigravity / Codex / OpenCode only when on).
         # Pace ring only when pill metric is Today's pace and none is sharing the capsule.
@@ -2918,6 +2951,7 @@ class UsageFloater(tk.Tk):
             cursor_error: str | None = None
             usage_secondary: PlanUsage | None = None
             usage_secondary_error: str | None = None
+            secondary_same = False
             live_token: str | None = None
             primary_label = cursor_primary_bar_label(self.settings)
             secondary_label = cursor_secondary_bar_label(self.settings)
@@ -2947,7 +2981,7 @@ class UsageFloater(tk.Tk):
                 self._cached_cursor_token = live_token
                 self._cursor_fp = fp
                 primary_label = cursor_slot_label(
-                    prefix="Cursor",
+                    prefix="Grok Build",
                     token=live_token,
                     override=self.settings.cursor_primary_label,
                     auto_from_email=False,
@@ -2988,14 +3022,21 @@ class UsageFloater(tk.Tk):
                 if token_path:
                     try:
                         token_b = read_access_token_from_file(token_path)
-                        secondary_label = cursor_slot_label(
-                            prefix="Cursor",
-                            token=token_b,
-                            override=self.settings.cursor_secondary_label,
-                            auto_from_email=self.settings.auto_label_from_email,
-                            fallback=cursor_secondary_bar_label(self.settings),
-                        )
-                        usage_secondary = fetch_current_period_usage(token=token_b)
+                        if same_cursor_account(
+                            live_token,
+                            token_b,
+                            email_a=getattr(self._cursor_account, "email", None),
+                        ):
+                            secondary_same = True
+                        else:
+                            secondary_label = cursor_slot_label(
+                                prefix="Grok Build",
+                                token=token_b,
+                                override=self.settings.cursor_secondary_label,
+                                auto_from_email=self.settings.auto_label_from_email,
+                                fallback=cursor_secondary_bar_label(self.settings),
+                            )
+                            usage_secondary = fetch_current_period_usage(token=token_b)
                     except (AuthError, UsageError) as exc:
                         usage_secondary_error = str(exc)
                         if "401" in usage_secondary_error:
@@ -3067,10 +3108,11 @@ class UsageFloater(tk.Tk):
             if usage is not None:
                 self.after(
                     0,
-                    lambda u=usage, u2=usage_secondary, u2e=usage_secondary_error, pl=primary_label, sl=secondary_label, g=grok, g_ok=grok_ok, ga=grok_app, gae=grok_app_error, a=anti, a_ok=anti_ok, ae=anti_error, c=codex, c_ok=codex_ok, o=opencode, o_ok=opencode_ok, tu=token_usage: self._apply_usage(
+                    lambda u=usage, u2=usage_secondary, u2e=usage_secondary_error, ss=secondary_same, pl=primary_label, sl=secondary_label, g=grok, g_ok=grok_ok, ga=grok_app, gae=grok_app_error, a=anti, a_ok=anti_ok, ae=anti_error, c=codex, c_ok=codex_ok, o=opencode, o_ok=opencode_ok, tu=token_usage: self._apply_usage(
                         u,
                         usage_secondary=u2,
                         usage_secondary_error=u2e,
+                        secondary_same=ss,
                         primary_label=pl,
                         secondary_label=sl,
                         grok=g,
@@ -3090,10 +3132,11 @@ class UsageFloater(tk.Tk):
             else:
                 self.after(
                     0,
-                    lambda m=cursor_error or "Cursor offline", u2=usage_secondary, u2e=usage_secondary_error, pl=primary_label, sl=secondary_label, ga=grok_app, gae=grok_app_error, a=anti, a_ok=anti_ok, ae=anti_error, c=codex, c_ok=codex_ok, o=opencode, o_ok=opencode_ok: self._apply_error(
+                    lambda m=cursor_error or "Cursor offline", u2=usage_secondary, u2e=usage_secondary_error, ss=secondary_same, pl=primary_label, sl=secondary_label, ga=grok_app, gae=grok_app_error, a=anti, a_ok=anti_ok, ae=anti_error, c=codex, c_ok=codex_ok, o=opencode, o_ok=opencode_ok: self._apply_error(
                         m,
                         usage_secondary=u2,
                         usage_secondary_error=u2e,
+                        secondary_same=ss,
                         primary_label=pl,
                         secondary_label=sl,
                         grok_app=ga,
@@ -3170,6 +3213,7 @@ class UsageFloater(tk.Tk):
         *,
         usage_secondary: PlanUsage | None = None,
         usage_secondary_error: str | None = None,
+        secondary_same: bool = False,
         primary_label: str | None = None,
         secondary_label: str | None = None,
         grok: GrokBotUsage | None = None,
@@ -3217,7 +3261,10 @@ class UsageFloater(tk.Tk):
             self.total_row.set_title(primary_label)
         if secondary_label:
             self.total_row_secondary.set_title(secondary_label)
-        self._apply_secondary_cursor(usage_secondary, usage_secondary_error)
+        self._secondary_same_as_primary = secondary_same
+        self._apply_secondary_cursor(
+            usage_secondary, usage_secondary_error, secondary_label=secondary_label
+        )
         self._update_dual_cursor_visibility()
         self._apply_grok_premium(grok_app, grok_app_error)
         self.auto_row.set_percent(usage.auto_percent)
@@ -3225,7 +3272,8 @@ class UsageFloater(tk.Tk):
         self._apply_grok_bot(self._last_grok_bot)
         self._apply_codex(self._last_codex)
         self._apply_opencode(self._last_opencode)
-        self._update_pace_from_usage(usage)
+        if self._pace_should_show():
+            self._update_pace_from_usage(usage)
         self._paint_status()
         self._update_pill_percent()
         if not self._show_pill_mode():
@@ -3310,6 +3358,8 @@ class UsageFloater(tk.Tk):
             # Fires even in pill mode so an expired login is never silent.
             self._maybe_notify_grok_relogin(error)
         if not self._grok_premium_should_show():
+            self.grok_premium_row.pack_forget()
+            self._show_grok_login_button(False)
             return
         if ok:
             self.grok_premium_row.set_title("Grok")
@@ -3530,6 +3580,7 @@ class UsageFloater(tk.Tk):
         *,
         usage_secondary: PlanUsage | None = None,
         usage_secondary_error: str | None = None,
+        secondary_same: bool = False,
         primary_label: str | None = None,
         secondary_label: str | None = None,
         grok_app: GrokAppUsage | None = None,
@@ -3561,7 +3612,10 @@ class UsageFloater(tk.Tk):
             self.total_row.set_subtext("Sign in to Cursor, then refresh")
         else:
             self.total_row.set_subtext(message[:80])
-        self._apply_secondary_cursor(usage_secondary, usage_secondary_error)
+        self._secondary_same_as_primary = secondary_same
+        self._apply_secondary_cursor(
+            usage_secondary, usage_secondary_error, secondary_label=secondary_label
+        )
         self._update_dual_cursor_visibility()
         if primary_label:
             self.total_row.set_title(primary_label)
