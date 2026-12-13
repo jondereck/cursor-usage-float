@@ -478,3 +478,12 @@ def test_resolve_minimized_percent_codex() -> None:
     codex = CodexUsage(usage_percent=33.3, is_eligible=True)
     assert resolve_minimized_percent(u, "codex", codex=codex) == 33.3
     assert resolve_minimized_percent(u, "codex", codex=None) == 40.0
+
+
+def test_antigravity_quota_window_round_trip_and_fallback(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    save_settings(AppSettings(antigravity_quota_window="5h"), path)
+    assert load_settings(path).antigravity_quota_window == "5h"
+
+    path.write_text(json.dumps({"antigravity_quota_window": "bogus"}), encoding="utf-8")
+    assert load_settings(path).antigravity_quota_window == "weekly"

@@ -6,11 +6,13 @@ import json
 import re
 import ssl
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 import psutil
+
+ANTIGRAVITY_WINDOW_OPTIONS = ("weekly", "5h", "max")
 
 
 class AntigravityError(Exception):
@@ -82,22 +84,74 @@ def _infer_bucket_window(raw_window: object, bucket_id: str, display_name: str) 
     return None
 
 
-def _pick_group_summary(group_buckets: list[AntigravityBucket]) -> tuple[float | None, str | None]:
-    """Return (weekly_usage_percent, weekly_reset_time) for a model group.
-
-    Prefers the weekly bucket when present so the floating pill and main row
-    consistently track weekly consumption rather than short 5h bursts; falls
-    back to the highest-usage bucket if no weekly bucket is present.
-    """
+def _pick_group_for_window(
+    group_buckets: list[AntigravityBucket],
+    window: str = "weekly",
+) -> tuple[float | None, str | None]:
+    """Return (usage_percent, reset_time) for a model group under the chosen window."""
     if not group_buckets:
         return None, None
-    weekly = next((b for b in group_buckets if b.window == "weekly"), None)
-    governing = weekly if weekly is not None else max(
+    mode = (window or "weekly").strip().lower()
+    if mode == "5h":
+        chosen = next((b for b in group_buckets if b.window == "5h"), None)
+        if chosen is None:
+            chosen = next((b for b in group_buckets if b.window == "weekly"), None)
+    elif mode == "max":
+        chosen = max(
+            group_buckets,
+            key=lambda b: (b.usage_percent, 1 if b.window == "weekly" else 0),
+        )
+    else:
+        chosen = next((b for b in group_buckets if b.window == "weekly"), None)
+    governing = chosen if chosen is not None else max(
         group_buckets,
         key=lambda b: b.usage_percent,
     )
     reset = governing.reset_time or next((b.reset_time for b in group_buckets if b.reset_time), None)
     return governing.usage_percent, reset
+
+
+def _pick_group_summary(group_buckets: list[AntigravityBucket]) -> tuple[float | None, str | None]:
+    """Return (weekly_usage_percent, weekly_reset_time) for a model group."""
+    return _pick_group_for_window(group_buckets, "weekly")
+
+
+def _split_antigravity_groups(
+    buckets: tuple[AntigravityBucket, ...] | list[AntigravityBucket],
+) -> tuple[list[AntigravityBucket], list[AntigravityBucket]]:
+    gemini_buckets: list[AntigravityBucket] = []
+    claude_buckets: list[AntigravityBucket] = []
+    for bucket in buckets:
+        bid = bucket.bucket_id.lower()
+        grp_name = bucket.group_name.lower()
+        if "gemini" in bid or "gemini" in grp_name:
+            gemini_buckets.append(bucket)
+        elif "3p" in bid or "claude" in grp_name or "gpt" in grp_name:
+            claude_buckets.append(bucket)
+    return gemini_buckets, claude_buckets
+
+
+def resolve_antigravity_window(
+    usage: AntigravityUsage,
+    window: str = "weekly",
+) -> AntigravityUsage:
+    """Re-score AntigravityUsage for the selected quota window ('weekly', '5h', or 'max')."""
+    if not usage.buckets:
+        return usage
+    gemini_buckets, claude_buckets = _split_antigravity_groups(usage.buckets)
+    gemini_pct, gemini_reset = _pick_group_for_window(gemini_buckets, window)
+    claude_pct, claude_reset = _pick_group_for_window(claude_buckets, window)
+    earliest_reset = gemini_reset or claude_reset or next(
+        (b.reset_time for b in usage.buckets if b.reset_time), None
+    )
+    primary_pct = gemini_pct if gemini_pct is not None else usage.buckets[0].usage_percent
+    return replace(
+        usage,
+        usage_percent=primary_pct,
+        gemini_percent=gemini_pct,
+        claude_gpt_percent=claude_pct,
+        next_reset=earliest_reset,
+    )
 
 
 def parse_antigravity_quota(payload: dict[str, Any]) -> AntigravityUsage:

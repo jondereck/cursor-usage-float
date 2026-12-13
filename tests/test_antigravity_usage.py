@@ -13,6 +13,7 @@ from antigravity_usage import (
     antigravity_bucket_remaining_percent,
     parse_antigravity_quota,
     parse_antigravity_user_status,
+    resolve_antigravity_window,
 )
 
 
@@ -235,6 +236,67 @@ def test_antigravity_cache_round_trip(tmp_path: Path, monkeypatch: pytest.Monkey
     assert len(loaded_usage.buckets) == 1
     assert loaded_usage.buckets[0].window == "weekly"
     assert loaded_usage.buckets[0].remaining_fraction == pytest.approx(0.7779605)
+
+
+def test_resolve_antigravity_window_switches_weekly_5h_max():
+    usage = AntigravityUsage(
+        usage_percent=39.0,
+        gemini_percent=39.0,
+        claude_gpt_percent=0.0,
+        next_reset="2026-12-14T10:00:00Z",
+        buckets=(
+            AntigravityBucket(
+                bucket_id="gemini-weekly",
+                display_name="Weekly Limit Remaining",
+                group_name="Gemini Models",
+                remaining_fraction=0.61,
+                usage_percent=39.0,
+                reset_time="2026-12-14T10:00:00Z",
+                window="weekly",
+            ),
+            AntigravityBucket(
+                bucket_id="gemini-5h",
+                display_name="Five Hour Limit Remaining",
+                group_name="Gemini Models",
+                remaining_fraction=0.25,
+                usage_percent=75.0,
+                reset_time="2026-12-08T04:00:00Z",
+                window="5h",
+            ),
+            AntigravityBucket(
+                bucket_id="3p-weekly",
+                display_name="Weekly Limit Remaining",
+                group_name="Claude and GPT models",
+                remaining_fraction=1.0,
+                usage_percent=0.0,
+                window="weekly",
+            ),
+            AntigravityBucket(
+                bucket_id="3p-5h",
+                display_name="Five Hour Limit Remaining",
+                group_name="Claude and GPT models",
+                remaining_fraction=0.8,
+                usage_percent=20.0,
+                window="5h",
+            ),
+        ),
+    )
+
+    weekly = resolve_antigravity_window(usage, "weekly")
+    assert weekly.usage_percent == 39.0
+    assert weekly.gemini_percent == 39.0
+    assert weekly.claude_gpt_percent == 0.0
+    assert weekly.next_reset == "2026-12-14T10:00:00Z"
+
+    five_h = resolve_antigravity_window(usage, "5h")
+    assert five_h.usage_percent == 75.0
+    assert five_h.gemini_percent == 75.0
+    assert five_h.claude_gpt_percent == 20.0
+    assert five_h.next_reset == "2026-12-08T04:00:00Z"
+
+    mx = resolve_antigravity_window(usage, "max")
+    assert mx.usage_percent == 75.0
+    assert mx.claude_gpt_percent == 20.0
 
 
 def test_discover_language_server_from_daemon_hub_json(

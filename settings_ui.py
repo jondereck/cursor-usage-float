@@ -6,6 +6,7 @@ import tkinter as tk
 from collections.abc import Callable
 from tkinter import filedialog, messagebox, ttk
 
+from antigravity_usage import ANTIGRAVITY_WINDOW_OPTIONS
 from app_version import format_version_footer, whats_new_unread
 from cursor_auth import AuthError, export_access_token_to_file
 from grok_cli_setup import find_grok_executable, install_grok_cli_via_npm, launch_grok_login
@@ -57,6 +58,12 @@ METRIC_LABELS = {
     "antigravity": "Antigravity",
     "codex": "Codex",
     "opencode": "OpenCode",
+}
+
+ANTIGRAVITY_WINDOW_LABELS = {
+    "weekly": "Weekly limit (before weekly reset)",
+    "5h": "5h limit",
+    "max": "Highest (weekly or 5h)",
 }
 
 TOKEN_BUDGET_CHOICES = (
@@ -243,6 +250,9 @@ class SettingsWindow(tk.Toplevel):
             "total" if settings.minimized_metric == "pace" else settings.minimized_metric
         )
         self._metric_var = tk.StringVar(value=initial_metric)
+        self._antigravity_window_var = tk.StringVar(
+            value=settings.antigravity_quota_window
+        )
         self._bool_vars: dict[str, tk.BooleanVar] = {}
 
         appearance = self._section(body, "Appearance")
@@ -274,6 +284,13 @@ class SettingsWindow(tk.Toplevel):
             ("show_stale_badge", "Stale-data badge"),
         ):
             self._add_switch(appearance, label, attr)
+        self._add_dropdown(
+            appearance,
+            "Antigravity bar",
+            self._antigravity_window_var,
+            [(k, ANTIGRAVITY_WINDOW_LABELS[k]) for k in ANTIGRAVITY_WINDOW_OPTIONS],
+            self._on_antigravity_window,
+        )
         self._add_token_budget_dropdown(appearance)
 
         behavior = self._section(body, "Behavior")
@@ -879,6 +896,10 @@ class SettingsWindow(tk.Toplevel):
         self.settings.density = self._density_var.get()
         self._persist()
 
+    def _on_antigravity_window(self) -> None:
+        self.settings.antigravity_quota_window = self._antigravity_window_var.get()
+        self._persist()
+
     def _on_metric(self) -> None:
         self.settings.minimized_metric = self._metric_var.get()
         if self.settings.minimized_metric == "pace":
@@ -955,6 +976,8 @@ class SettingsWindow(tk.Toplevel):
             self._metric_var.set(
                 "total" if settings.minimized_metric == "pace" else settings.minimized_metric
             )
+            if hasattr(self, "_antigravity_window_var"):
+                self._antigravity_window_var.set(settings.antigravity_quota_window)
             for attr, var in self._bool_vars.items():
                 var.set(bool(getattr(settings, attr)))
             if hasattr(self, "_budget_var"):

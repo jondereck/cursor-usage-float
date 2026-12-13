@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from cursor_usage import GrokBotUsage, PlanUsage
-from antigravity_usage import AntigravityUsage
+from antigravity_usage import ANTIGRAVITY_WINDOW_OPTIONS, AntigravityUsage
 from codex_usage import CodexUsage
 from opencode_usage import DEFAULT_DAILY_TOKEN_BUDGET, OpenCodeUsage
 from sync_status import record_sync_error, record_sync_success
@@ -49,6 +49,7 @@ class AppSettings:
     show_pace: bool = False
     show_grok_bot: bool = True
     show_antigravity: bool = True
+    antigravity_quota_window: str = "weekly"  # weekly | 5h | max
     show_codex: bool = True
     show_opencode: bool = True
     # OpenCode publishes no plan quota, so usage is a % of this daily token
@@ -128,6 +129,8 @@ def _normalize(data: dict[str, Any]) -> AppSettings:
         values["density"] = defaults.density
     if values["minimized_metric"] not in METRIC_OPTIONS:
         values["minimized_metric"] = defaults.minimized_metric
+    if values["antigravity_quota_window"] not in ANTIGRAVITY_WINDOW_OPTIONS:
+        values["antigravity_quota_window"] = defaults.antigravity_quota_window
     if isinstance(values["opencode_token_budget"], bool) or (
         values["opencode_token_budget"] < 100_000
     ):

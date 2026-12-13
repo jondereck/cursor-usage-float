@@ -49,6 +49,7 @@ from antigravity_usage import (
     antigravity_bucket_label,
     antigravity_bucket_remaining_percent,
     fetch_antigravity_usage,
+    resolve_antigravity_window,
 )
 from codex_usage import CodexUsage, fetch_codex_usage
 from opencode_usage import (
@@ -704,7 +705,11 @@ class UsageFloater(tk.Tk):
         self._grok_relogin_notified = False
         cached_antigravity = _load_antigravity_cache()
         self._last_antigravity: AntigravityUsage | None = (
-            cached_antigravity[0] if cached_antigravity else None
+            resolve_antigravity_window(
+                cached_antigravity[0], self.settings.antigravity_quota_window
+            )
+            if cached_antigravity
+            else None
         )
         self._last_antigravity_updated_at: datetime | None = (
             cached_antigravity[1] if cached_antigravity else None
@@ -1164,6 +1169,13 @@ class UsageFloater(tk.Tk):
             if rescored != self._last_opencode:
                 self._last_opencode = rescored
                 self._apply_opencode(rescored)
+        if self._last_antigravity is not None:
+            rescored_anti = resolve_antigravity_window(
+                self._last_antigravity, self.settings.antigravity_quota_window
+            )
+            if rescored_anti != self._last_antigravity:
+                self._last_antigravity = rescored_anti
+                self._apply_antigravity(rescored_anti, self._antigravity_error)
         self._refresh_status_text()
         self._update_pill_percent()
         self._update_section_visibility()
@@ -3465,6 +3477,10 @@ class UsageFloater(tk.Tk):
         error: str | None,
     ) -> None:
         if updated:
+            if usage is not None:
+                usage = resolve_antigravity_window(
+                    usage, self.settings.antigravity_quota_window
+                )
             self._last_antigravity = usage
             if usage is not None and usage.is_eligible:
                 self._last_antigravity_updated_at = datetime.now()
